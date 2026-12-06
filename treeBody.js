@@ -41,7 +41,9 @@ export function buildTreeBody() {
     const color = new Float32Array(count * 3);
 
     const garlandCount = Math.floor(count * CONFIG.tree.garlandRatio);
+    const trunkCount = Math.floor(count * 0.02);
     const garlandOffset = count - garlandCount;
+    const trunkOffset = garlandOffset - trunkCount;
 
     for (let i = 0; i < count; i++) {
         const i3 = i * 3;
@@ -49,15 +51,17 @@ export function buildTreeBody() {
         if (i >= garlandOffset) {
             // 彩灯串：沿树身缠几圈，半径贴着轮廓
             const g = (i - garlandOffset) / garlandCount;
-            const t = 0.08 + g * 0.85;
-            const r = radiusAt(t) * 0.98;
+            const t = 0.06 + g * 0.86;
+            const r = radiusAt(t) * 0.99;
             const a = g * Math.PI * 2 * CONFIG.tree.garlandTurns + Math.PI * 0.25;
             tree[i3] = Math.cos(a) * r;
-            tree[i3 + 1] = t * H - H / 2;
+            tree[i3 + 1] = -H / 2 + 2.0 + t * H * 0.93;
             tree[i3 + 2] = Math.sin(a) * r;
-            mix[i] = 0.9;
+            mix[i] = 0.95;
             accent[i] = 0.7;
-            size[i] = 0.9 + Math.random() * 0.6;
+            size[i] = 0.8 + Math.random() * 0.5;
+        } else if (i >= trunkOffset) {
+            sampleTrunk(i3, tree, mix, accent, size);
         } else {
             sampleBody(i3, tree, mix, accent, size);
         }
@@ -73,7 +77,7 @@ export function buildTreeBody() {
 
         phase[i] = Math.random() * Math.PI * 2;
         rand[i] = Math.random();
-        if (!size[i]) size[i] = 0.55 + Math.random() * 0.85;
+        if (!size[i]) size[i] = 0.4 + Math.random() * 0.6;
     }
 
     geometry = new THREE.BufferGeometry();
@@ -97,7 +101,7 @@ export function buildTreeBody() {
             uProgress: { value: 0 },
             uScatter: { value: 0 },
             uTime: { value: 0 },
-            uSize: { value: 0.95 },
+            uSize: { value: 0.42 },
             uFocusDim: { value: 0 },
             uPixelRatio: { value: Math.min(window.devicePixelRatio, CONFIG.pixelRatio) },
         },
@@ -153,8 +157,8 @@ export function buildTreeBody() {
                 if (r > 0.5) discard;
                 float core = smoothstep(0.5, 0.0, r);
                 float glow = pow(core, 2.6);
-                vec3 col = vColor * (0.3 + 0.85 * glow);
-                gl_FragColor = vec4(col, vAlpha * (0.035 + 0.32 * glow));
+                vec3 col = vColor * (0.28 + 0.9 * glow);
+                gl_FragColor = vec4(col, vAlpha * (0.05 + 0.42 * glow));
             }
         `,
     });
@@ -175,55 +179,77 @@ export function buildTreeBody() {
 }
 
 /**
- * 在锥体里取一个点。
- * t=0 是树底，t=1 是树尖；radial 越接近 1 越靠表面。
+ * 取一个树体颗粒。
+ *
+ * 形状靠三件事撑起来：
+ *   1. 半径按层做台阶（每层从下往上收 14%，到下一层重新张开）→ 一层层松枝
+ *   2. 颗粒强烈贴表面 → 轮廓清楚，不是一个发光的绒球
+ *   3. 层底缘的颗粒往下垂 → 枝头压下来的重量感
+ * 内部只留两成填充，用来挡住「空心」的感觉。
  */
 function sampleBody(i3, tree, mix, accent, size) {
-    const H = CONFIG.tree.height;
     const i = i3 / 3;
+    const H = CONFIG.tree.height;
+    const { tiers, droop } = CONFIG.tree;
 
-    // 高度分布：均匀取会让底部堆得太密，开个平方根让上下密度接近
-    const t = Math.pow(Math.random(), 0.92);
-    const y = t * H - H / 2;
+    const t = Math.pow(Math.random(), 0.88);
+    const y = -H / 2 + 2.0 + t * H * 0.93;
+
+    const tierIndex = t * tiers;
+    const tierFrac = tierIndex - Math.floor(tierIndex);
+
     const rMax = radiusAt(t);
 
-    // 半径分布：偏向表面（表面积 ∝ r），同时保留内部填充。
-    // 0.6 的指数是调出来的：再小树心会堆成一团白光，再大树就只剩一层皮。
-    const u = Math.random();
-    const radial = Math.pow(u, 0.6);
-    let r = rMax * radial;
+    let radial = Math.pow(Math.random(), 0.32);
+    if (Math.random() < 0.2) radial *= 0.2 + Math.random() * 0.6;
 
-    // 表面再加一点绒毛扰动，边缘不会像被刀切过
-    if (radial > 0.85) r *= 1 + (Math.random() - 0.5) * 0.16;
+    // 一成颗粒钉在边缘当枝条尖
+    const isTip = radial > 0.6 && Math.random() < 0.1;
+    if (isTip) radial = 0.93 + Math.random() * 0.09;
+
+    let r = rMax * radial;
+    if (radial > 0.85) r *= 1 + (Math.random() - 0.5) * 0.2;
 
     const a = Math.random() * Math.PI * 2;
 
-    // 越靠外、越靠下的枝条垂得越多
-    const droop = CONFIG.tree.droop * radial * (1 - t) * (0.4 + Math.random() * 0.6);
+    // 层底缘、外圈垂得最多
+    const drop = droop * radial * (1 - tierFrac * 0.6) * (0.4 + Math.random() * 0.6) * (1 - t * 0.4);
 
     tree[i3] = Math.cos(a) * r;
-    tree[i3 + 1] = y - droop;
+    tree[i3 + 1] = y - drop;
     tree[i3 + 2] = Math.sin(a) * r;
 
-    // 颜色因子：中间暗、外圈亮，偶尔混一点点缀色
-    mix[i] = 0.18 + radial * 0.82 * (0.8 + Math.random() * 0.4);
-    const roll = Math.random();
-    accent[i] = roll > 0.94 ? 0.35 : 0;
-    size[i] = 0.55 + Math.random() * 0.85;
+    mix[i] = 0.05 + radial * 0.95 * (0.85 + Math.random() * 0.3);
+    accent[i] = isTip ? 0.5 : Math.random() > 0.96 ? 0.3 : 0;
+    size[i] = isTip ? 0.75 + Math.random() * 0.6 : 0.3 + Math.random() * 0.5;
 }
 
-/** 树在高度 t 处的半径（含分层起伏和顶端的收束）。 */
+/** 主干：一根细柱子，被枝叶挡住大半，但能撑住「树站在地上」的感觉 */
+function sampleTrunk(i3, tree, mix, accent, size) {
+    const i = i3 / 3;
+    const H = CONFIG.tree.height;
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.random() * 0.35;
+
+    tree[i3] = Math.cos(a) * r;
+    tree[i3 + 1] = -H / 2 - 0.5 + Math.random() * (H * 0.1 + 0.5);
+    tree[i3 + 2] = Math.sin(a) * r;
+
+    mix[i] = 0.04;
+    accent[i] = 0;
+    size[i] = 0.28 + Math.random() * 0.28;
+}
+
+/** 树在高度 t 处的半径：锥形收束 × 分层台阶。 */
 function radiusAt(t) {
     const { radius, tiers, tierDepth } = CONFIG.tree;
-    const taper = Math.pow(Math.max(1 - t, 0), 1.15);
+    const taper = Math.pow(Math.max(1 - t, 0), 1.04);
 
-    // 分层：每层之间收一点，形成「一层层的松枝」
-    const wave = 1 + tierDepth * Math.sin(t * Math.PI * 2 * tiers - Math.PI / 2);
+    const tierIndex = t * tiers;
+    const tierFrac = tierIndex - Math.floor(tierIndex);
+    const step = 1 - tierDepth * tierFrac;
 
-    // 最底下几层稍微收一点，树不会像个倒扣的碗
-    const base = 0.86 + 0.14 * Math.min(t / 0.12, 1);
-
-    return radius * taper * wave * base;
+    return radius * taper * step;
 }
 
 /** 按当前调色板重算每颗颗粒的颜色。 */
@@ -263,10 +289,8 @@ export function updateTreeBody(elapsed) {
     material.uniforms.uScatter.value = STATE.scatter;
     material.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio, CONFIG.pixelRatio);
 
-    // 看照片的时候树稍微压暗一点，照片才亮得出来
-    const targetDim = STATE.phase === 'FOCUS' ? 1 : 0;
-    const dim = material.uniforms.uFocusDim;
-    dim.value += (targetDim - dim.value) * 0.12;
+    // 看照片的时候树直接压暗，由 STATE.focus 统一驱动，和照片的位移同步
+    material.uniforms.uFocusDim.value = STATE.focus;
 
     if (star) {
         // 散开的时候星星也跟着散掉，不然中间会孤零零挂着一颗星
@@ -284,8 +308,8 @@ export function updateTreeBody(elapsed) {
 function createStar() {
     const shape = new THREE.Shape();
     const points = 5;
-    const outer = 1.45;
-    const inner = 0.62;
+    const outer = 1.05;
+    const inner = 0.45;
 
     for (let i = 0; i < points * 2; i++) {
         const angle = (i * Math.PI) / points + Math.PI / 2;
@@ -315,6 +339,6 @@ function createStar() {
     });
 
     const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(0, CONFIG.tree.height / 2 + 1.15, 0);
+    mesh.position.set(0, CONFIG.tree.height / 2 + 0.55, 0);
     return mesh;
 }

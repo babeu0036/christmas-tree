@@ -20,6 +20,8 @@ const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 const photoGroup = new THREE.Group();
 const items = [];
+/** 看到第几张。独立的游标，退出看照片时不清零，下次捏合接着往后翻 */
+let focusIndex = -1;
 
 const FRAME_MAT = new THREE.MeshStandardMaterial({
     color: 0xffcc66,
@@ -36,6 +38,7 @@ let pendingTextures = [];
 const _invMatrix = new THREE.Matrix4();
 const _target = new THREE.Vector3();
 const _dir = new THREE.Vector3();
+const _focusLocal = new THREE.Vector3();
 
 export function initPhotos() {
     mainGroup.add(photoGroup);
@@ -250,55 +253,61 @@ function focusScaleFor(item) {
 export function updatePhotos(dt, elapsed) {
     if (!items.length) return;
 
-    const anyFocus = STATE.phase === 'FOCUS' && STATE.focusTarget;
+    const focus = STATE.focus;
+    const target = STATE.focusTarget;
+    const focused = focus > 0.001 && target;
+
+    // 看照片时，照片该待在镜头正前方。用世界坐标算，再转回 mainGroup 的局部坐标
+    let focusPos = null;
+    if (focused) {
+        camera.getWorldDirection(_dir);
+        _target.copy(camera.position).addScaledVector(_dir, CONFIG.focus.distance);
+        _invMatrix.copy(mainGroup.matrixWorld).invert();
+        focusPos = _focusLocal.copy(_target).applyMatrix4(_invMatrix);
+    }
 
     for (const item of items) {
         const appear = smoothstep(item.delay + 0.35, item.delay + 0.8, STATE.grow);
-        const focused = anyFocus && STATE.focusTarget === item.group;
+        const isTarget = focused && target === item.group;
 
-        let tx;
-        let ty;
-        let tz;
-        let scaleTarget;
+        // 树上的位置（散开时往星云漂）
+        const bx = THREE.MathUtils.lerp(item.posTree.x, item.posScatter.x, STATE.scatter);
+        const by = THREE.MathUtils.lerp(item.posTree.y, item.posScatter.y, STATE.scatter);
+        const bz = THREE.MathUtils.lerp(item.posTree.z, item.posScatter.z, STATE.scatter);
 
-        if (focused) {
-            // 直接放在镜头正前方：不管用户把镜头转到哪，照片都怼在眼前
-            camera.getWorldDirection(_dir);
-            _target.copy(camera.position).addScaledVector(_dir, CONFIG.focus.distance);
-            _invMatrix.copy(mainGroup.matrixWorld).invert();
-            _target.applyMatrix4(_invMatrix);
+        let tx = bx;
+        let ty = by;
+        let tz = bz;
 
-            tx = _target.x;
-            ty = _target.y;
-            tz = _target.z;
-            scaleTarget = focusScaleFor(item);
-        } else {
-            tx = THREE.MathUtils.lerp(item.posTree.x, item.posScatter.x, STATE.scatter);
-            ty = THREE.MathUtils.lerp(item.posTree.y, item.posScatter.y, STATE.scatter);
-            tz = THREE.MathUtils.lerp(item.posTree.z, item.posScatter.z, STATE.scatter);
-            scaleTarget = item.baseScale * appear * (1 - 0.35 * STATE.scatter)
-                * (anyFocus ? 0.55 : 1);
+        if (isTarget) {
+            // 只这一张往镜头前推，推的程度完全由 focus 控制
+            tx = THREE.MathUtils.lerp(bx, focusPos.x, focus);
+            ty = THREE.MathUtils.lerp(by, focusPos.y, focus);
+            tz = THREE.MathUtils.lerp(bz, focusPos.z, focus);
         }
 
-        const k = damp(focused ? CONFIG.focus.enterSpeed : CONFIG.focus.exitSpeed, dt);
+        const k = damp(12, dt);
         item.group.position.x += (tx - item.group.position.x) * k;
         item.group.position.y += (ty - item.group.position.y) * k;
         item.group.position.z += (tz - item.group.position.z) * k;
 
-        // 始终朝向镜头：挂一圈拍立得，转到哪一面都能看清脸
+        // 始终朝向镜头
         item.group.lookAt(camera.position);
-        if (!focused) {
+        if (!isTarget) {
             item.group.rotateZ(Math.sin(elapsed * 0.5 + item.phase) * 0.05);
         }
 
-        const current = item.group.scale.x;
-        const next = current + (scaleTarget - current) * damp(focused ? 9 : 3.5, dt);
-        item.group.scale.setScalar(next);
+        const baseScale = item.baseScale * appear * (1 - 0.35 * STATE.scatter);
+        // 看照片时：被选中的放大到占满，其余缩下去让路（只留一张，不闪烁）
+        const scale = isTarget
+            ? THREE.MathUtils.lerp(baseScale, focusScaleFor(item), focus)
+            : baseScale * (1 - 0.62 * focus);
 
-        // 光晕只在看照片时打开，颜色跟着树身主色走
-        const glowTarget = focused ? 0.36 : 0;
+        item.group.scale.setScalar(Math.max(scale, 0.001));
+
+        const glowTarget = isTarget ? 0.3 * focus : 0;
         const gm = item.glow.material;
-        gm.opacity += (glowTarget - gm.opacity) * damp(7, dt);
+        gm.opacity += (glowTarget - gm.opacity) * damp(14, dt);
 
         item.group.visible = appear > 0.001;
     }
@@ -313,16 +322,26 @@ export function pickPhotoTarget() {
 /**
  * 看下一张照片；已经处于看照片状态时就是往后翻。
  * 捏合手势和键盘 F 都走这里。
+ *
+ * 用一个独立的游标记录看到第几张 —— 之前是拿 focusTarget 反查下标，
+ * 但退出看照片时 focusTarget 会被清空，反查永远是 -1，
+ * 于是每次捏合都从第一张重新开始，看起来就是「一直同一张」。
  */
 export function cycleFocus() {
     if (!items.length) return null;
 
-    const index = items.findIndex((item) => item.group === STATE.focusTarget);
-    const next = items[(index + 1) % items.length];
+    focusIndex = (focusIndex + 1) % items.length;
+    const next = items[focusIndex];
 
     STATE.phase = 'FOCUS';
     STATE.focusTarget = next.group;
     return next.group;
+}
+
+/** 当前是第几张（从 1 开始），给界面显示用 */
+export function focusProgress() {
+    if (focusIndex < 0 || !items.length) return { index: 0, total: items.length };
+    return { index: focusIndex + 1, total: items.length };
 }
 
 export function photoCount() {
@@ -346,6 +365,7 @@ export function resetPhotos() {
         photoGroup.remove(item.group);
     }
     items.length = 0;
+    focusIndex = -1;
 
     for (const tex of pendingTextures) tex.dispose();
     pendingTextures = [];

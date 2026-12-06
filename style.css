@@ -36,6 +36,20 @@ button {
     z-index: 1;
 }
 
+/* 四角压暗一点，画面才有纵深，不会像一张平铺的贴图 */
+#canvas-container::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+        ellipse at 50% 46%,
+        rgba(0, 0, 0, 0) 42%,
+        rgba(0, 0, 0, 0.35) 78%,
+        rgba(0, 0, 0, 0.62) 100%
+    );
+}
+
 #canvas-container canvas {
     display: block;
 }

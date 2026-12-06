@@ -91,11 +91,11 @@ function rollKinds(total) {
 function createItem(mesh, index, type) {
     const H = CONFIG.tree.height;
 
-    // 挂饰贴在树的外表面，比树体稍稍靠里，看起来是「挂在枝条上」
+    // 挂饰贴着树面，稍微往里一点，看起来是挂在枝条上而不是飘在外面
     const t = Math.pow(Math.random(), 0.85);
-    const rMax = radiusAt(t) * 0.94;
+    const rMax = radiusAt(t) * 0.88;
     const a = Math.random() * Math.PI * 2;
-    const r = rMax * (0.86 + Math.random() * 0.14);
+    const r = rMax * (0.9 + Math.random() * 0.1);
 
     const droop = CONFIG.tree.droop * 0.5 * (1 - t) * Math.random();
     const treePos = new THREE.Vector3(
@@ -111,7 +111,7 @@ function createItem(mesh, index, type) {
             Math.random() * Math.PI * 2
         );
 
-    const baseScale = type === 'box' ? 0.55 + Math.random() * 0.5 : 0.45 + Math.random() * 0.55;
+    const baseScale = type === 'box' ? 0.28 + Math.random() * 0.22 : 0.2 + Math.random() * 0.22;
 
     return {
         mesh, index, type, treePos, scatterPos, baseScale,

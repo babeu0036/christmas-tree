@@ -26,6 +26,8 @@ export const clock = new THREE.Clock();
 
 let bloomPass = null;
 let backdrop = null;
+let haze = null;
+let aurora = null;
 
 export function initScene() {
     const container = document.getElementById('canvas-container');
@@ -56,6 +58,8 @@ export function initScene() {
     setupControls();
     setupPostProcessing();
     createBackdrop();
+    createHaze();
+    createAurora();
 
     window.addEventListener('resize', onResize);
 }
@@ -183,10 +187,124 @@ function createBackdrop() {
     scene.add(backdrop);
 }
 
+/**
+ * 树背后一大片柔光。纯黑背景会让树看起来是贴上去的，
+ * 垫一层雾才有「树站在光里」的空间感。
+ */
+function createHaze() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    g.addColorStop(0, 'rgba(255,255,255,0.55)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.14)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+
+    haze = new THREE.Mesh(
+        new THREE.PlaneGeometry(120, 95),
+        new THREE.MeshBasicMaterial({
+            map: texture,
+            transparent: true,
+            opacity: 0.18,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            toneMapped: false,
+        })
+    );
+    haze.position.set(0, 1, -46);
+    scene.add(haze);
+}
+
+/**
+ * 极光。一整块程序化生成的幕布挂在树后面，
+ * 是「氛围感」最省力也最有效的一招 —— 背景一下就不是纯黑了。
+ */
+function createAurora() {
+    const material = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+            uTime: { value: 0 },
+            uColorA: { value: new THREE.Color(0x2affc0) },
+            uColorB: { value: new THREE.Color(0x2f6bff) },
+            uOpacity: { value: 0.34 },
+        },
+        vertexShader: /* glsl */ `
+            varying vec2 vUv;
+            void main() {
+                vUv = uv;
+                gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+        `,
+        fragmentShader: /* glsl */ `
+            varying vec2 vUv;
+            uniform float uTime;
+            uniform vec3 uColorA;
+            uniform vec3 uColorB;
+            uniform float uOpacity;
+
+            float hash(vec2 p) {
+                return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+            }
+            float noise(vec2 p) {
+                vec2 i = floor(p);
+                vec2 f = fract(p);
+                vec2 u = f * f * (3.0 - 2.0 * f);
+                return mix(
+                    mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+                    mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+                    u.y
+                );
+            }
+            float fbm(vec2 p) {
+                float v = 0.0;
+                float a = 0.5;
+                for (int i = 0; i < 5; i++) {
+                    v += a * noise(p);
+                    p *= 2.03;
+                    a *= 0.5;
+                }
+                return v;
+            }
+
+            void main() {
+                vec2 uv = vUv;
+
+                // 慢慢飘的幕布
+                float n = fbm(vec2(uv.x * 3.0 + uTime * 0.02, uv.y * 1.5 - uTime * 0.008));
+                float curtain = smoothstep(0.38, 0.86, n);
+
+                // 只出现在天空区域，别糊到树身上
+                float mask = smoothstep(0.25, 0.55, uv.y) * (1.0 - smoothstep(0.85, 1.0, uv.y));
+
+                // 竖向细纹，用噪声而不是纯正弦，才不会像条形码
+                float stripes = 0.55 + 0.45 * sin(uv.x * 120.0 + fbm(uv * 6.0 + uTime * 0.04) * 14.0);
+
+                vec3 col = mix(uColorA, uColorB, clamp(uv.y * 1.3, 0.0, 1.0));
+                gl_FragColor = vec4(col, curtain * mask * stripes * uOpacity);
+            }
+        `,
+    });
+
+    aurora = new THREE.Mesh(new THREE.PlaneGeometry(220, 110), material);
+    aurora.position.set(0, 26, -95);
+    aurora.frustumCulled = false;
+    scene.add(aurora);
+}
+
 export function updateBackdrop(dt, elapsed) {
     if (!backdrop) return;
     backdrop.material.uniforms.uTime.value = elapsed;
     backdrop.rotation.y += dt * 0.008;
+    if (aurora) aurora.material.uniforms.uTime.value = elapsed;
 }
 
 /** 换色时同步背景、雾、灯光 —— 否则树变了色，环境还停在上一套配色。 */
@@ -203,6 +321,14 @@ export function refreshSceneTheme() {
     if (innerLight) innerLight.color.copy(palette.core);
 
     if (backdrop) backdrop.material.uniforms.uColor.value.copy(palette.core).lerp(palette.bright, 0.2);
+    if (haze) haze.material.color.copy(palette.core).lerp(palette.deep, 0.35);
+
+    if (aurora) {
+        // 极光固定用冷色（青→蓝），不跟树的主色走：
+        // 换成暖色系时，「绿松石色的天」和「金色的树」才是最好看的对比
+        aurora.material.uniforms.uColorA.value.setHex(0x2affc0);
+        aurora.material.uniforms.uColorB.value.setHex(0x2f6bff);
+    }
 }
 
 function onResize() {

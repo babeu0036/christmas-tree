@@ -6,19 +6,19 @@
 
 export const CONFIG = {
     tree: {
-        height: 26,
-        radius: 8.0,
+        height: 27,
+        radius: 10.2,
         /**
-         * 轮廓上的「枝叶层数」。
-         * 纯圆锥看起来像个冰淇淋筒，加一点正弦起伏才有分层的松枝感。
+         * 层数 = 树身上长多少圈枝臂。
+         * 每层放射状长 5~15 根枝，枝头往下垂，这样才有松枝的层次。
          */
-        tiers: 7,
-        tierDepth: 0.07,
+        tiers: 9,
+        tierDepth: 0.14,
         /** 外圈枝条向下垂的幅度，越大越像真树。 */
-        droop: 0.55,
+        droop: 0.85,
         /** 顺着树身缠绕的彩灯串，占全部颗粒的比例。 */
-        garlandRatio: 0.07,
-        garlandTurns: 3.4,
+        garlandRatio: 0.035,
+        garlandTurns: 3.2,
     },
 
     /**
@@ -29,9 +29,9 @@ export const CONFIG = {
      * 原版 1500 个实体装饰物撑不起「饱满」，现在 5 万 + 900。
      */
     quality: {
-        high:   { body: 52000, ornaments: 900, snow: 1500, pixelRatio: 2 },
-        medium: { body: 30000, ornaments: 600, snow: 900,  pixelRatio: 1.5 },
-        low:    { body: 15000, ornaments: 320, snow: 450,  pixelRatio: 1.2 },
+        high:   { body: 90000, ornaments: 900, snow: 1500, pixelRatio: 2 },
+        medium: { body: 48000, ornaments: 600, snow: 900,  pixelRatio: 1.5 },
+        low:    { body: 20000, ornaments: 320, snow: 450,  pixelRatio: 1.2 },
     },
 
     photos: {
@@ -48,9 +48,9 @@ export const CONFIG = {
     },
 
     bloom: {
-        strength: 0.45,
-        radius: 0.55,
-        threshold: 0.62,
+        strength: 0.5,
+        radius: 0.62,
+        threshold: 0.6,
     },
 
     /** 生长动画：多少秒长成一棵树。 */
@@ -58,13 +58,14 @@ export const CONFIG = {
 
     /**
      * 看照片：捏合之后照片直接怼到镜头前。
-     * fill 是画面高度被照片占掉的比例，0.62 大概占六成。
+     * fill 是画面高度被照片占掉的比例。
      */
     focus: {
         distance: 15,
-        fill: 0.52,
-        enterSpeed: 9,
-        exitSpeed: 3,
+        fill: 0.5,
+        /** 进入 / 退出用的平滑系数，越大越快；两个要拉开差距才看得出「切换」 */
+        enterSpeed: 16,
+        exitSpeed: 9,
     },
 
     /** 树周围的光环、环绕光点、地面光晕、漂浮光斑 */
@@ -76,15 +77,15 @@ export const CONFIG = {
     },
 
     gestures: {
-        // 进入阈值和退出阈值分开，避免在临界值附近疯狂抖动
-        fistEnter: 1.45,
-        fistExit: 1.62,
-        openEnter: 1.78,
-        openExit: 1.6,
-        pinchEnter: 0.3,
-        pinchExit: 0.5,
-        /** 捏着不放时，每隔多少毫秒换下一张 */
-        holdCycleMs: 900,
+        /**
+         * 三种手势是互斥的，判定顺序：捏合 → 握拳 → 张开。
+         * 捏合看「拇指和食指的距离」，握拳/张开看「有几根手指伸直」，
+         * 两套标准互不干扰，所以握拳不会再被误判成捏合。
+         */
+        pinchEnter: 0.32,
+        pinchExit: 0.52,
+        /** 松手之后冷静一下，防止同一只手立刻又被判成捏合 */
+        releaseCooldownMs: 320,
         minHandSize: 0.02,
     },
 };
@@ -95,6 +96,8 @@ export const STATE = {
     phase: 'SETUP',
     grow: 0,      // 0→1 的生成进度
     scatter: 0,   // 0→1 的散开程度
+    /** 0→1 的「看照片」程度。照片位移和树的压暗都由它驱动，所以不会互相拖后腿 */
+    focus: 0,
     focusTarget: null,
     hand: { detected: false, x: 0, y: 0 },
     rotation: { x: 0, y: 0 },

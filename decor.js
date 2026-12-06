@@ -11,9 +11,8 @@ import { getTheme, onThemeChange } from './theme.js';
 
 /** 每层光环：高度、半径、倾斜、转速 */
 const RING_SPECS = [
-    { y: -9.4, radius: 10.8, tilt: 0.05, speed: 0.34, opacity: 0.55 },
-    { y: -3.2, radius: 8.9, tilt: -0.08, speed: -0.26, opacity: 0.42 },
-    { y: 3.4, radius: 6.5, tilt: 0.11, speed: 0.42, opacity: 0.3 },
+    { y: -9.4, radius: 10.8, tilt: 0.05, speed: 0.34, opacity: 0.28 },
+    { y: 3.4, radius: 6.6, tilt: 0.11, speed: 0.42, opacity: 0.2 },
 ];
 
 let rings = [];

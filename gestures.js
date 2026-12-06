@@ -32,7 +32,7 @@ const MODEL_PATH =
 const MODE_LABEL = {
     TREE: '握拳 · 聚成树',
     SCATTER: '张开 · 星云',
-    FOCUS: '捏合 · 看照片（松开回树）',
+    FOCUS: '捏合 · 看照片（再捏一次换一张）',
 };
 
 const ERROR_LIMIT = 30;
@@ -50,7 +50,7 @@ let onStatus = () => {};
 
 let pendingGesture = 'NONE';
 let pendingCount = 0;
-let lastCycleAt = 0;
+let lastReleaseAt = 0;
 let lastHandSeen = 0;
 
 /** 手势能不能用，先看协议：file:// 下浏览器会拦 wasm，怎么等都没用 */
@@ -208,47 +208,47 @@ function process(result) {
     STATE.hand.x = -(middleMCP.x - 0.5) * 2;
     STATE.hand.y = (middleMCP.y - 0.5) * 2;
 
-    const tips = [lm[8], lm[12], lm[16], lm[20]];
-    const avgTipDist =
-        tips.reduce((sum, t) => sum + Math.hypot(t.x - wrist.x, t.y - wrist.y), 0) / tips.length;
-
-    const ext = avgTipDist / handSize;
-    const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / handSize;
     const g = CONFIG.gestures;
+
+    // 逐根手指判断是否伸直：指尖比指节离手腕更远，就是伸着
+    const extended = [
+        isExtended(lm, 8, 6, wrist, handSize),   // 食指
+        isExtended(lm, 12, 10, wrist, handSize), // 中指
+        isExtended(lm, 16, 14, wrist, handSize), // 无名指
+        isExtended(lm, 20, 18, wrist, handSize), // 小指
+    ];
+    const extendedCount = extended.filter(Boolean).length;
+
+    const pinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y) / handSize;
 
     if (STATE.phase === 'GROW' || STATE.phase === 'SETUP') return;
 
-    // 捏合单独处理：它带「按住」语义，不走普通防抖
+    // ——— 1. 已经在看照片：只看「还捏没捏着」，松开就回树 ———
     if (STATE.phase === 'FOCUS') {
-        if (pinch < g.pinchExit) {
-            if (now - lastCycleAt > g.holdCycleMs) {
-                cycleFocus();
-                lastCycleAt = now;
-            }
-            return;
-        }
-        // 松开：立刻回树。这里必须 return，
-        // 否则同一帧会继续往下判成「张开」把树炸散
+        if (pinch < g.pinchExit) return;
+
         STATE.phase = 'TREE';
         STATE.focusTarget = null;
+        lastReleaseAt = now;
         onStatus('松开 · 回到树');
         return;
     }
 
-    if (pinch < g.pinchEnter) {
-        if (now - lastCycleAt > 160) {
-            lastCycleAt = now;
-            if (cycleFocus()) onStatus(MODE_LABEL.FOCUS);
-        }
+    // ——— 2. 捏合：拇指和食指贴住，并且食指是伸着的 ———
+    // 加「食指伸着」这个条件，握拳时拇指正好贴着食指也不会被误判成捏合
+    const pinching = pinch < g.pinchEnter && extended[0] && extendedCount <= 2;
+
+    if (pinching) {
+        // 松手后的一小段冷静期，防止手还没张开又被判成捏合
+        if (now - lastReleaseAt < g.releaseCooldownMs) return;
+        if (cycleFocus()) onStatus(MODE_LABEL.FOCUS);
         return;
     }
 
-    // 其余手势用两套阈值 + 防抖
+    // ——— 3. 握拳 / 张开：用手指根数判定，两套手势互斥 ———
     let gesture = 'NONE';
-    if (ext < g.fistEnter) gesture = 'FIST';
-    else if (ext > g.openEnter) gesture = 'OPEN';
-    else if (STATE.phase === 'TREE' && ext < g.fistExit) gesture = 'FIST';
-    else if (STATE.phase === 'SCATTER' && ext > g.openExit) gesture = 'OPEN';
+    if (extendedCount === 0) gesture = 'FIST';
+    else if (extendedCount >= 3) gesture = 'OPEN';
 
     if (gesture === pendingGesture) pendingCount++;
     else {
@@ -262,8 +262,19 @@ function process(result) {
         STATE.focusTarget = null;
         onStatus(MODE_LABEL.TREE);
     } else if (gesture === 'OPEN' && STATE.phase !== 'SCATTER') {
+        // 刚松手那一下手掌是张开的，先别急着炸散
+        if (now - lastReleaseAt < g.releaseCooldownMs) return;
         STATE.phase = 'SCATTER';
         STATE.focusTarget = null;
         onStatus(MODE_LABEL.SCATTER);
     }
+}
+
+/** 指尖比指节离手腕更远 → 这根手指是伸直的 */
+function isExtended(lm, tipIdx, pipIdx, wrist, handSize) {
+    const tip = lm[tipIdx];
+    const pip = lm[pipIdx];
+    const dTip = Math.hypot(tip.x - wrist.x, tip.y - wrist.y) / handSize;
+    const dPip = Math.hypot(pip.x - wrist.x, pip.y - wrist.y) / handSize;
+    return dTip > dPip * 1.05;
 }
