@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Merry Christmas · 3D 粒子圣诞树</title>
+    <meta name="description" content="选颜色、传照片、生成一棵由几万颗发光颗粒组成的 3D 圣诞树。">
+    <meta name="theme-color" content="#05070f">
+
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%84%3C/text%3E%3C/svg%3E">
+
+    <link rel="stylesheet" href="css/style.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "./lib/three/three.module.js",
+            "three/addons/": "./lib/three/addons/",
+            "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/+esm"
+        }
+    }
+    </script>
+
+    <!-- 直接双击 index.html 时浏览器不允许加载 ES Module，给个明确提示 -->
+    <script>
+        if (location.protocol === 'file:') {
+            document.documentElement.classList.add('file-protocol');
+        }
+    </script>
+</head>
+<body>
+
+    <div id="loader">
+        <div class="spinner"></div>
+        <div class="loader-text">Preparing Snow</div>
+    </div>
+
+    <div id="canvas-container"></div>
+
+    <!-- 三步向导：配色 → 照片 → 生成 -->
+    <div id="setup">
+        <div class="setup-card">
+            <div class="setup-brand">🎄 3D CHRISTMAS TREE</div>
+            <h2 class="setup-title">做一棵只属于你的圣诞树</h2>
+
+            <ol class="step-tabs">
+                <li class="step-tab is-active" data-step="1"><span>1</span>配色</li>
+                <li class="step-tab" data-step="2"><span>2</span>照片</li>
+                <li class="step-tab" data-step="3"><span>3</span>点亮</li>
+            </ol>
+
+            <section class="step" id="step-color">
+                <p class="lead">三个颜色自己配：树身、点缀（挂饰/照片框）、光环（星星/光圈）。</p>
+
+                <div class="color-slots" id="color-slots"></div>
+
+                <div class="preset-row">
+                    <span class="preset-label">快捷方案</span>
+                    <div class="swatches" id="swatches"></div>
+                </div>
+
+                <button class="btn ghost random-btn" id="random-color" type="button">随机配一套</button>
+
+                <button class="btn primary" id="to-photos" type="button">下一步 · 上传照片</button>
+            </section>
+
+            <section class="step" id="step-photo" hidden>
+                <p class="lead">挑几张照片挂到树上。不传也行，会用示意图占位。</p>
+
+                <div class="dropzone" id="dropzone" tabindex="0">
+                    <strong>把照片拖到这里</strong>
+                    <span>或点这里选择，支持多选 / 整个文件夹</span>
+                    <div class="drop-actions">
+                        <label class="btn ghost">选择照片
+                            <input type="file" id="file-input" accept="image/*" multiple>
+                        </label>
+                        <label class="btn ghost">选择文件夹
+                            <input type="file" id="folder-input" webkitdirectory directory multiple>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="thumbs" id="thumbs"></div>
+                <p class="photo-count" id="photo-count">还没有照片</p>
+                <p class="photo-note" id="photo-note"></p>
+
+                <div class="row">
+                    <button class="btn ghost" id="back-color" type="button">上一步</button>
+                    <button class="btn primary" id="generate" type="button">生成圣诞树</button>
+                </div>
+            </section>
+
+            <section class="step step-gen" id="step-gen" hidden>
+                <div class="gen-ring"></div>
+                <p class="gen-text" id="gen-text">正在点亮…</p>
+                <p class="gen-note">几万颗发光颗粒正在就位</p>
+            </section>
+        </div>
+    </div>
+
+    <!-- 生成之后的界面 -->
+    <div id="hud" hidden>
+        <h1>Merry Christmas</h1>
+
+        <div class="hud-buttons">
+            <button class="btn ghost" id="btn-color" type="button">换颜色</button>
+            <button class="btn ghost" id="btn-add" type="button">加照片</button>
+            <button class="btn ghost" id="btn-save" type="button">保存图片</button>
+            <button class="btn ghost" id="btn-hand" type="button">✋ 开启手势</button>
+            <button class="btn ghost" id="btn-help" type="button">操作说明</button>
+        </div>
+
+        <p class="hint">拖拽旋转 · 滚轮缩放 · F 看照片 · T 聚成树 · S 散开 · H 隐藏界面</p>
+    </div>
+
+    <!-- 生成之后随时可以换色 -->
+    <div id="color-panel">
+        <p class="panel-title">树身 / 点缀 / 光环</p>
+        <div class="color-slots" id="panel-color-slots"></div>
+        <div class="swatches" id="panel-swatches"></div>
+        <button class="btn ghost random-btn" id="panel-random" type="button">随机配一套</button>
+        <button class="btn primary" id="panel-done" type="button">好了</button>
+    </div>
+
+    <div id="help-dialog" hidden>
+        <div class="help-card">
+            <h2>怎么玩</h2>
+            <ul>
+                <li><strong>拖拽</strong>旋转视角，<strong>滚轮</strong>缩放</li>
+                <li><kbd>F</kbd> 看下一张照片，再按一次翻下一张，<kbd>T</kbd> 回树上</li>
+                <li><kbd>T</kbd> 聚成树，<kbd>S</kbd> 炸开成星云</li>
+                <li><kbd>H</kbd> 隐藏所有按钮，方便截图</li>
+                <li>开启手势后：✊ 握拳聚树、🖐️ 张开散开、🤏 <strong>捏合</strong>把照片拉到眼前，松手回树，捏住不放会一张张往下翻</li>
+            </ul>
+            <button class="btn ghost" id="help-close" type="button">知道了</button>
+        </div>
+    </div>
+
+    <div id="webcam-wrapper" hidden>
+        <video id="webcam" autoplay playsinline muted></video>
+        <div id="debug-info">—</div>
+    </div>
+
+    <div id="status-info"></div>
+
+    <div id="focus-hint">捏合 / <kbd>F</kbd> 翻下一张 · 松手或 <kbd>T</kbd> 回树</div>
+
+    <div id="protocol-warning">
+        <div class="warning-card">
+            <h2>换个文件打开就行</h2>
+            <p>这个 <code>index.html</code> 要跑在本地服务器上（浏览器不允许 <code>file://</code> 加载模块脚本）。</p>
+            <p><strong>最简单的办法：双击同目录的 <code>圣诞树.html</code></strong>，它是打包好的单文件版，双击直接开，功能完全一样。</p>
+            <p>要用这个版本就双击 <strong>启动.bat</strong>。</p>
+        </div>
+    </div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
