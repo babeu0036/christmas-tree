@@ -20,6 +20,8 @@ const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 const photoGroup = new THREE.Group();
 const items = [];
+/** 看到第几张。独立的游标，退出看照片时不清零，下次捏合接着往后翻 */
+let focusIndex = -1;
 
 const FRAME_MAT = new THREE.MeshStandardMaterial({
     color: 0xffcc66,
@@ -320,16 +322,26 @@ export function pickPhotoTarget() {
 /**
  * 看下一张照片；已经处于看照片状态时就是往后翻。
  * 捏合手势和键盘 F 都走这里。
+ *
+ * 用一个独立的游标记录看到第几张 —— 之前是拿 focusTarget 反查下标，
+ * 但退出看照片时 focusTarget 会被清空，反查永远是 -1，
+ * 于是每次捏合都从第一张重新开始，看起来就是「一直同一张」。
  */
 export function cycleFocus() {
     if (!items.length) return null;
 
-    const index = items.findIndex((item) => item.group === STATE.focusTarget);
-    const next = items[(index + 1) % items.length];
+    focusIndex = (focusIndex + 1) % items.length;
+    const next = items[focusIndex];
 
     STATE.phase = 'FOCUS';
     STATE.focusTarget = next.group;
     return next.group;
+}
+
+/** 当前是第几张（从 1 开始），给界面显示用 */
+export function focusProgress() {
+    if (focusIndex < 0 || !items.length) return { index: 0, total: items.length };
+    return { index: focusIndex + 1, total: items.length };
 }
 
 export function photoCount() {
@@ -353,6 +365,7 @@ export function resetPhotos() {
         photoGroup.remove(item.group);
     }
     items.length = 0;
+    focusIndex = -1;
 
     for (const tex of pendingTextures) tex.dispose();
     pendingTextures = [];

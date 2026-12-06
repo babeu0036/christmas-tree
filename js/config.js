@@ -79,13 +79,13 @@ export const CONFIG = {
     },
 
     gestures: {
-        // 进入阈值和退出阈值分开，避免在临界值附近疯狂抖动
-        fistEnter: 1.45,
-        fistExit: 1.62,
-        openEnter: 1.78,
-        openExit: 1.6,
-        pinchEnter: 0.3,
-        pinchExit: 0.5,
+        /**
+         * 三种手势是互斥的，判定顺序：捏合 → 握拳 → 张开。
+         * 捏合看「拇指和食指的距离」，握拳/张开看「有几根手指伸直」，
+         * 两套标准互不干扰，所以握拳不会再被误判成捏合。
+         */
+        pinchEnter: 0.32,
+        pinchExit: 0.52,
         /** 松手之后冷静一下，防止同一只手立刻又被判成捏合 */
         releaseCooldownMs: 320,
         minHandSize: 0.02,

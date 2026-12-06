@@ -11,7 +11,7 @@ import {
 } from './scene.js';
 import { buildTreeBody, updateTreeBody } from './treeBody.js';
 import { buildOrnaments, updateOrnaments } from './ornaments.js';
-import { initPhotos, buildPhotos, updatePhotos, cycleFocus } from './photos.js';
+import { initPhotos, buildPhotos, updatePhotos, cycleFocus, focusProgress } from './photos.js';
 import { createSnow, updateSnow } from './snow.js';
 import { createDecor, updateDecor } from './decor.js';
 import { initUI, hideLoader, revealStage, setStatus, setGenText, showToast } from './ui.js';
@@ -174,11 +174,29 @@ function updateFocus(dt) {
 
 /** 看照片时给 body 挂个类，用来显示底部提示。只在状态变化时动一次 DOM。 */
 let lastFocusClass = false;
+let lastFocusTarget = null;
+
 function syncFocusClass() {
     const focused = STATE.phase === 'FOCUS';
-    if (focused === lastFocusClass) return;
-    lastFocusClass = focused;
-    document.body.classList.toggle('focus-mode', focused);
+
+    if (focused !== lastFocusClass) {
+        lastFocusClass = focused;
+        document.body.classList.toggle('focus-mode', focused);
+    }
+
+    // 换了一张也要更新，不然一直显示「第 1 张」
+    if (focused && STATE.focusTarget !== lastFocusTarget) {
+        lastFocusTarget = STATE.focusTarget;
+        const hint = document.getElementById('focus-hint');
+        if (hint) {
+            const p = focusProgress();
+            hint.textContent = p.total
+                ? `第 ${p.index} / ${p.total} 张 · 再捏一次换下一张 · 松手回树`
+                : '';
+        }
+    } else if (!focused) {
+        lastFocusTarget = null;
+    }
 }
 
 /** 手势散开时由手的位置驱动旋转，否则缓慢自转。 */
